@@ -71,6 +71,32 @@ is canonicalized. On values without maps it is byte-for-byte identical to
 `encode`. For example, a map with keys `10, 100, -1, "z", "aa"` always serializes
 its keys in that order regardless of insertion order.
 
+## Example
+
+`make example` builds and runs [`examples/demo.sml`](examples/demo.sml), which
+encodes and decodes `Uint`/`Nint`/`Array`/`Tag` values, hex-dumps the raw CBOR
+bytes, and contrasts `encode` (insertion-order map keys) with
+`encodeCanonical` (RFC 8949 sorted map keys) (output is byte-identical
+under MLton and Poly/ML):
+
+```
+-- Uint / Nint --
+  encode (Uint 42) = 182a
+  encode (Nint 9)  = 29  (CBOR value -10)
+  decode back      = Uint 42, Nint 9
+
+-- Map: encode (insertion order) vs encodeCanonical (RFC 8949 sorted) --
+  encode          = a3617a010a02616103
+  encodeCanonical = a30a02616103617a01
+
+-- Array round-trip --
+  encode (Array [1,2,3]) = 83010203
+  decode round-trips      = true
+
+-- Tagged datetime (tag 0 = RFC 3339 text date/time) --
+  encode (Tag (0, ...)) = c074323031332d30332d32315432303a30343a30305a
+```
+
 ## Testing
 
 ```
