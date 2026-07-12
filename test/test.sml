@@ -310,6 +310,82 @@ struct
                  , toHex (Cbor.encodeCanonical
                      (Cbor.Array [ Cbor.Map [ (u 3, u 4), (u 1, u 2) ] ])) )
 
+      (* ---------------------------------------------------------------- *)
+      (* Section 12: Properties (sml-check)                               *)
+      (* ---------------------------------------------------------------- *)
+      val () = Harness.section "Properties (sml-check)"
+
+      (* decode(encode v) is the central law for this codec. Cbor.t carries
+         a `real` field so it is not an equality type; we compare via
+         re-encoding to bytes, exactly as the hand-written `roundtrip`
+         helper above does. A small recursive generator (depth capped at 2)
+         builds nested arrays/maps over int/bytes/text/simple/float leaves. *)
+
+      val genByteStr : string Check.gen =
+        Check.map (String.implode o List.map Char.chr)
+          (Check.resize 16 (Check.listOf (Check.choose (0, 255))))
+
+      fun genLeaf () : Cbor.t Check.gen =
+        Check.oneof
+          [ Check.map (Cbor.Uint o IntInf.fromInt) (Check.choose (0, 1000000))
+          , Check.map (Cbor.Nint o IntInf.fromInt) (Check.choose (0, 1000000))
+          , Check.map Cbor.Bytes genByteStr
+          , Check.map Cbor.Text genByteStr
+          , Check.map Cbor.Simple (Check.choose (0, 255))
+          , Check.map Cbor.Float (Check.realRange (~1000.0, 1000.0))
+          ]
+
+      fun genValue (depth : int) : Cbor.t Check.gen =
+        if depth <= 0 then genLeaf ()
+        else
+          Check.oneof
+            [ genLeaf ()
+            , Check.map Cbor.Array (Check.resize 3 (Check.listOf (genValue (depth - 1))))
+            , Check.map Cbor.Map
+                (Check.resize 3
+                   (Check.listOf (Check.tuple2 (genLeaf (), genValue (depth - 1)))))
+            ]
+
+      val genCborValue : Cbor.t Check.gen = genValue 2
+
+      fun showValue (v : Cbor.t) : string = hexDump (Cbor.encode v)
+
+      val () =
+        Harness.check "prop: decode(encode v) round-trips (small nested values)"
+          (case Check.quickCheck
+                  (Check.forAll genCborValue showValue
+                     (fn v => Cbor.encode (Cbor.decode (Cbor.encode v)) = Cbor.encode v)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      val () =
+        Harness.check "prop: decode(encodeCanonical v) re-encodes canonically to the same bytes"
+          (case Check.quickCheck
+                  (Check.forAll genCborValue showValue
+                     (fn v =>
+                        Cbor.encodeCanonical (Cbor.decode (Cbor.encodeCanonical v))
+                          = Cbor.encodeCanonical v)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      val () =
+        Harness.check "prop: encode is deterministic"
+          (case Check.quickCheck
+                  (Check.forAll genCborValue showValue
+                     (fn v => Cbor.encode v = Cbor.encode v)) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
+      (* encodeCanonical only ever reorders map entries; it never changes
+         the total byte count. *)
+      val () =
+        Harness.check "prop: encodeCanonical has the same length as encode"
+          (case Check.quickCheck
+                  (Check.forAll genCborValue showValue
+                     (fn v => String.size (Cbor.encodeCanonical v) = String.size (Cbor.encode v))) of
+               Check.Passed _ => true
+             | Check.Failed _ => false)
+
     in
       Harness.run ()
     end

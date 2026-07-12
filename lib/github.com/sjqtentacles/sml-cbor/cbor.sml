@@ -338,15 +338,26 @@ struct
               val b4 = ob 4  val b5 = ob 5  val b6 = ob 6  val b7 = ob 7
               val sign64 = if b0 >= 128 then ~1.0 else 1.0
               val exp64  = (b0 mod 128) * 16 + b1 div 16
-              (* 52-bit mantissa from b1[3:0] b2 b3 b4 b5 b6 b7 *)
+              (* 52-bit mantissa from b1[3:0] b2 b3 b4 b5 b6 b7. `b4 *
+                 16777216` alone overflows MLton's 32-bit default Int
+                 whenever b4's top bit is set (roughly half of all encoded
+                 floats), even though the identical int expression never
+                 overflows Poly/ML's 63-bit default Int -- the same hazard
+                 already documented and fixed in sml-msgpack's float64
+                 decoder. Word32 is explicit-width and identical on both
+                 compilers. *)
               val mHi    = (b1 mod 16) * 65536 + b2 * 256 + b3   (* 20 bits *)
-              val mLo32  = b4 * 16777216 + b5 * 65536 + b6 * 256 + b7  (* 32 bits *)
-              val mantR  = Real.fromInt mHi * 4294967296.0 + Real.fromInt mLo32
+              val mLoW =
+                Word32.orb (Word32.<< (Word32.fromInt b4, 0w24),
+                Word32.orb (Word32.<< (Word32.fromInt b5, 0w16),
+                Word32.orb (Word32.<< (Word32.fromInt b6, 0w8), Word32.fromInt b7)))
+              val mLo : LargeInt.int = Word32.toLargeInt mLoW
+              val mantR  = Real.fromInt mHi * 4294967296.0 + Real.fromLargeInt mLo
             in
               if exp64 = 0 then
                 Float (sign64 * mantR * Math.pow (2.0, ~1074.0))
               else if exp64 = 2047 then
-                if mHi = 0 andalso mLo32 = 0 then Float (sign64 * Real.posInf)
+                if mHi = 0 andalso mLo = 0 then Float (sign64 * Real.posInf)
                 else Float (0.0 / 0.0)
               else
                 Float (sign64 * (1.0 + mantR / 4503599627370496.0) *
