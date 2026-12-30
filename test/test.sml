@@ -311,6 +311,124 @@ struct
                      (Cbor.Array [ Cbor.Map [ (u 3, u 4), (u 1, u 2) ] ])) )
 
       (* ---------------------------------------------------------------- *)
+      (* Section 11b: Floats, shortest form                               *)
+      (* ---------------------------------------------------------------- *)
+      val () = Harness.section "Floats"
+
+      fun p2 k = Math.pow (2.0, Real.fromInt k)
+      fun checkFloat (name, r, hex) =
+        ( Harness.checkString ("Float " ^ name) (hex, toHex (Cbor.encode (Cbor.Float r)))
+        ; Harness.checkString ("Float " ^ name ^ " canonical")
+            (hex, toHex (Cbor.encodeCanonical (Cbor.Float r)))
+        ; Harness.check ("Float " ^ name ^ " decodes back")
+            (case Cbor.decode (Cbor.encode (Cbor.Float r)) of
+               Cbor.Float r' =>
+                 (Real.isNan r andalso Real.isNan r') orelse
+                 (Real.== (r, r') andalso Real.signBit r = Real.signBit r')
+             | _ => false) )
+
+      (* RFC 8949 Appendix A *)
+      val () = List.app checkFloat
+        [ ("0.0", 0.0, "F90000")
+        , ("-0.0", ~0.0, "F98000")
+        , ("1.0", 1.0, "F93C00")
+        , ("1.1", 1.1, "FB3FF199999999999A")
+        , ("1.5", 1.5, "F93E00")
+        , ("65504.0", 65504.0, "F97BFF")
+        , ("100000.0", 100000.0, "FA47C35000")
+        , ("3.4028234663852886e38", p2 128 - p2 104, "FA7F7FFFFF")
+        , ("1.0e300", 1.0e300, "FB7E37E43C8800759C")
+        , ("5.960464477539063e-8", p2 ~24, "F90001")
+        , ("0.00006103515625", 0.00006103515625, "F90400")
+        , ("-4.0", ~4.0, "F9C400")
+        , ("-4.1", ~4.1, "FBC010666666666666")
+        , ("Infinity", Real.posInf, "F97C00")
+        , ("NaN", 0.0 / 0.0, "F97E00")
+        , ("-Infinity", Real.negInf, "F9FC00") ]
+
+      (* Either side of each limit of the three formats *)
+      val () = List.app checkFloat
+        [ ("65520.0", 65520.0, "FA477FF000")
+        , ("1+2^-10", 1.0 + p2 ~10, "F93C01")
+        , ("1+2^-11", 1.0 + p2 ~11, "FA3F801000")
+        , ("1023*2^-24", 1023.0 * p2 ~24, "F903FF")
+        , ("2^-25", p2 ~25, "FA33000000")
+        , ("1+2^-23", 1.0 + p2 ~23, "FA3F800001")
+        , ("1+2^-24", 1.0 + p2 ~24, "FB3FF0000010000000")
+        , ("2^128", p2 128, "FB47F0000000000000")
+        , ("2^-126", p2 ~126, "FA00800000")
+        , ("2^-126-2^-149", p2 ~126 - p2 ~149, "FA007FFFFF")
+        , ("2^-149", p2 ~149, "FA00000001")
+        , ("-2^-149", ~ (p2 ~149), "FA80000001")
+        , ("2^-150", p2 ~150, "FB3690000000000000")
+        , ("smallest subnormal", p2 ~1074, "FB0000000000000001")
+        , ("negative subnormal", ~3.0 * p2 ~1074, "FB8000000000000003")
+        , ("largest subnormal", p2 ~1022 - p2 ~1074, "FB000FFFFFFFFFFFFF")
+        , ("smallest normal", p2 ~1022, "FB0010000000000000") ]
+
+      (* ---------------------------------------------------------------- *)
+      (* Section 11c: Values and input that must be rejected              *)
+      (* ---------------------------------------------------------------- *)
+      val () = Harness.section "Rejected values and input"
+
+      fun rejects name v =
+        ( Harness.check ("encode rejects " ^ name)
+            ((ignore (Cbor.encode v); false)
+             handle Cbor.EncodeError _ => true | _ => false)
+        ; Harness.check ("encodeCanonical rejects " ^ name)
+            ((ignore (Cbor.encodeCanonical v); false)
+             handle Cbor.EncodeError _ => true | _ => false) )
+      val two64 = IntInf.pow (IntInf.fromInt 2, 64)
+      val minus1 = IntInf.fromInt ~1
+      val () = rejects "Uint 2^64" (Cbor.Uint two64)
+      val () = rejects "Uint -1" (Cbor.Uint minus1)
+      val () = rejects "Nint 2^64" (Cbor.Nint two64)
+      val () = rejects "Nint -1" (Cbor.Nint minus1)
+      val () = rejects "Tag 2^64" (Cbor.Tag (two64, u 0))
+      val () = rejects "Tag -1" (Cbor.Tag (minus1, u 0))
+      val () = rejects "a nested bad value" (Cbor.Array [u 1, Cbor.Uint two64])
+      val () = checkEncode "Nint 2^64-1" (Cbor.Nint (two64 - IntInf.fromInt 1))
+                 (bs [0x3b, 255, 255, 255, 255, 255, 255, 255, 255])
+      val () = rejects "Simple -1" (Cbor.Simple ~1)
+      val () = rejects "Simple 24" (Cbor.Simple 24)
+      val () = rejects "Simple 31" (Cbor.Simple 31)
+      val () = rejects "Simple 256" (Cbor.Simple 256)
+      val () = checkEncode "Simple 23" (Cbor.Simple 23) (bs [0xf7])
+      val () = checkEncode "Simple 32" (Cbor.Simple 32) (bs [0xf8, 0x20])
+      val () = checkEncode "Simple 255" (Cbor.Simple 255) (bs [0xf8, 0xff])
+
+      val dup = Cbor.Map [(u 1, u 2), (u 3, u 4), (u 1, u 5)]
+      val () = Harness.check "encodeCanonical rejects duplicate keys"
+                 ((ignore (Cbor.encodeCanonical (Cbor.Array [dup])); false)
+                  handle Cbor.EncodeError _ => true | _ => false)
+      val () = checkEncode "encode keeps duplicate keys" dup (bs [0xa3, 1, 2, 3, 4, 1, 5])
+
+      fun malformed name bytes =
+        Harness.check ("decode rejects " ^ name)
+          ((ignore (Cbor.decode (bs bytes)); false)
+           handle Cbor.DecodeError _ => true | _ => false)
+      val () = malformed "simple 0 in two bytes" [0xf8, 0x00]
+      val () = malformed "simple 20 in two bytes" [0xf8, 0x14]
+      val () = malformed "simple 31 in two bytes" [0xf8, 0x1f]
+      val () = Harness.check "decode accepts simple 32"
+                 (case Cbor.decode (bs [0xf8, 0x20]) of Cbor.Simple 32 => true | _ => false)
+      (* Hostile lengths: past 32 bits, past 63 bits, and one that only
+         overflows once the read position is added. *)
+      val ff8 = [255, 255, 255, 255, 255, 255, 255, 255]
+      val () = List.app
+        (fn (kind, mt) =>
+           ( malformed (kind ^ " of 2^64-1") ((mt + 27) :: ff8)
+           ; malformed (kind ^ " of 2^32-1") ((mt + 26) :: List.take (ff8, 4))
+           ; malformed (kind ^ " of 2^31-1") [mt + 26, 0x7f, 255, 255, 255] ))
+        [("bytes", 0x40), ("text", 0x60), ("array", 0x80), ("map", 0xa0)]
+      val () = malformed "bytes one short" [0x43, 1, 2]
+      val () = checkDecode "bytes exactly filling the input" (bs [0x42, 1, 2])
+                 (Cbor.Bytes (bs [1, 2]))
+      val () = malformed "map one item short" [0xa2, 1, 2, 3]
+      val () = checkDecode "map exactly filling the input" (bs [0xa2, 1, 2, 3, 4])
+                 (Cbor.Map [(u 1, u 2), (u 3, u 4)])
+
+      (* ---------------------------------------------------------------- *)
       (* Section 12: Properties (sml-check)                               *)
       (* ---------------------------------------------------------------- *)
       val () = Harness.section "Properties (sml-check)"
@@ -331,7 +449,9 @@ struct
           , Check.map (Cbor.Nint o IntInf.fromInt) (Check.choose (0, 1000000))
           , Check.map Cbor.Bytes genByteStr
           , Check.map Cbor.Text genByteStr
-          , Check.map Cbor.Simple (Check.choose (0, 255))
+            (* 24..31 have no well-formed encoding (RFC 8949 Section 3.3) *)
+          , Check.map (fn n => Cbor.Simple (if n >= 24 andalso n < 32 then n + 8 else n))
+              (Check.choose (0, 255))
           , Check.map Cbor.Float (Check.realRange (~1000.0, 1000.0))
           ]
 

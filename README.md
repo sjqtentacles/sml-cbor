@@ -54,20 +54,29 @@ datatype t
   | Simple of int
   | Float  of real
 
+exception EncodeError of string     (* value CBOR cannot represent   *)
+exception DecodeError of string     (* malformed or truncated input  *)
+
 val encode          : t -> string   (* shortest-form, definite-length *)
 val encodeCanonical : t -> string   (* RFC 8949 Section 4.2.1 deterministic *)
 val decode          : string -> t
 ```
 
+`encode` and `encodeCanonical` write each `Float` in the shortest of half,
+single and double precision that holds its exact value (`1.5` is `f9 3e 00`,
+any NaN is `f9 7e 00`). They raise `EncodeError` for a `Uint`, `Nint` or `Tag`
+argument outside 0 .. 2^64-1 and for a `Simple` outside 0..23 and 32..255.
+
 ### RFC 8949 deterministic encoding
 
 `encodeCanonical` produces the Core Deterministic Encoding of RFC 8949
-Section 4.2.1: integers and lengths use the shortest (preferred) form, every
+Section 4.2.1: integers, lengths and floats use the shortest (preferred) form, every
 item is definite-length, and **map keys are sorted in bytewise lexicographic
 order of their canonical-encoded key bytes** (each key is encoded, then entries
 are ordered by comparing those byte strings byte by byte, with a shorter prefix
 sorting first). It recurses into nested arrays and maps, so the whole structure
-is canonicalized. On values without maps it is byte-for-byte identical to
+is canonicalized. A map with two keys that encode identically raises
+`EncodeError`. On values without maps it is byte-for-byte identical to
 `encode`. For example, a map with keys `10, 100, -1, "z", "aa"` always serializes
 its keys in that order regardless of insertion order.
 
