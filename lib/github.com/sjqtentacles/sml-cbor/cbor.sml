@@ -403,7 +403,10 @@ struct
               val mantR  = Real.fromInt mHi * 4294967296.0 + Real.fromLargeInt mLo
             in
               if exp64 = 0 then
-                Float (sign64 * mantR * Math.pow (2.0, ~1074.0))
+                (* 2^-1074 in two steps: a product with a factor that is itself
+                   subnormal comes out wrong on Poly/ML 5.7.1 *)
+                let val scale = Math.pow (2.0, ~537.0)
+                in Float (sign64 * mantR * scale * scale) end
               else if exp64 = 2047 then
                 if mHi = 0 andalso mLo = 0 then Float (sign64 * Real.posInf)
                 else Float (0.0 / 0.0)
